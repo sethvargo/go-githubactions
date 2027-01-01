@@ -459,7 +459,7 @@ func TestAction_Fatalf(t *testing.T) {
 	}
 
 	if got, want := calls, []int{1}; !reflect.DeepEqual(got, want) {
-		t.Errorf("expected %q to be %q", got, want)
+		t.Errorf("expected %v to be %v", got, want)
 	}
 }
 

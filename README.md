@@ -68,7 +68,7 @@ By default, GitHub Actions expects actions to be written in Node.js. For other l
 
 ```dockerfile
 # your-repo/Dockerfile
-FROM golang:1.25
+FROM golang:1.27.5
 WORKDIR /src
 COPY . .
 RUN go build -o /bin/app .
@@ -108,7 +108,7 @@ steps:
 Now we can precompile and publish our Go Action as a Docker container, but we need to make it much, much smaller first. This can be achieved using multi-stage Docker builds:
 
 ```dockerfile
-FROM golang:1.25 AS builder
+FROM golang:1.27.5 AS builder
 
 ENV CGO_ENABLED=0 \
   GOOS=linux \
