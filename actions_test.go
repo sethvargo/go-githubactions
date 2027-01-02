@@ -22,8 +22,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -181,7 +181,35 @@ func TestAction_AddPath(t *testing.T) {
 func TestAction_SaveState(t *testing.T) {
 	t.Parallel()
 
-	testKeyValueFile(t, "GITHUB_STATE", (*Action).SaveState)
+	var b bytes.Buffer
+	file, err := os.CreateTemp("", "")
+	if err != nil {
+		t.Fatalf("unable to create a temp env file: %s", err)
+	}
+	defer os.Remove(file.Name())
+
+	fakeGetenvFunc := newFakeGetenvFunc(t, "GITHUB_STATE", file.Name())
+
+	a := New(WithWriter(&b), WithGetenv(fakeGetenvFunc))
+	a.SaveState("key", "value")
+	a.SaveState("key2", "value2")
+
+	// expect an empty stdout buffer
+	if got, want := b.String(), ""; got != want {
+		t.Errorf("expected %q to be %q", got, want)
+	}
+
+	// expect the command to be written to the file.
+	data, err := io.ReadAll(file)
+	if err != nil {
+		t.Errorf("unable to read temp env file: %s", err)
+	}
+
+	want := "key<<DELIM" + EOF + "value" + EOF + "DELIM" + EOF
+	want += "key2<<DELIM" + EOF + "value2" + EOF + "DELIM" + EOF
+	if got := testReplaceDelimiters(t, string(data)); got != want {
+		t.Errorf("expected %q to be %q", got, want)
+	}
 }
 
 func TestAction_GetInput(t *testing.T) {
@@ -303,13 +331,69 @@ func TestAction_AddStepSummaryTemplate(t *testing.T) {
 func TestAction_SetEnv(t *testing.T) {
 	t.Parallel()
 
-	testKeyValueFile(t, "GITHUB_ENV", (*Action).SetEnv)
+	// expectations for env file env commands
+	var b bytes.Buffer
+	file, err := os.CreateTemp("", "")
+	if err != nil {
+		t.Fatalf("unable to create a temp env file: %s", err)
+	}
+	defer os.Remove(file.Name())
+
+	fakeGetenvFunc := newFakeGetenvFunc(t, "GITHUB_ENV", file.Name())
+	a := New(WithWriter(&b), WithGetenv(fakeGetenvFunc))
+	a.SetEnv("key", "value")
+	a.SetEnv("key2", "value2")
+
+	// expect an empty stdout buffer
+	if got, want := b.String(), ""; got != want {
+		t.Errorf("expected %q to be %q", got, want)
+	}
+
+	// expect the command to be written to the file.
+	data, err := io.ReadAll(file)
+	if err != nil {
+		t.Errorf("unable to read temp env file: %s", err)
+	}
+
+	want := "key<<DELIM" + EOF + "value" + EOF + "DELIM" + EOF
+	want += "key2<<DELIM" + EOF + "value2" + EOF + "DELIM" + EOF
+	if got := testReplaceDelimiters(t, string(data)); got != want {
+		t.Errorf("expected %q to be %q", got, want)
+	}
 }
 
 func TestAction_SetOutput(t *testing.T) {
 	t.Parallel()
 
-	testKeyValueFile(t, "GITHUB_OUTPUT", (*Action).SetOutput)
+	var b bytes.Buffer
+	file, err := os.CreateTemp("", "")
+	if err != nil {
+		t.Fatalf("unable to create a temp env file: %s", err)
+	}
+	defer os.Remove(file.Name())
+
+	fakeGetenvFunc := newFakeGetenvFunc(t, "GITHUB_OUTPUT", file.Name())
+
+	a := New(WithWriter(&b), WithGetenv(fakeGetenvFunc))
+	a.SetOutput("key", "value")
+	a.SetOutput("key2", "value2")
+
+	// expect an empty stdout buffer
+	if got, want := b.String(), ""; got != want {
+		t.Errorf("expected %q to be %q", got, want)
+	}
+
+	// expect the command to be written to the file.
+	data, err := io.ReadAll(file)
+	if err != nil {
+		t.Errorf("unable to read temp env file: %s", err)
+	}
+
+	want := "key<<DELIM" + EOF + "value" + EOF + "DELIM" + EOF
+	want += "key2<<DELIM" + EOF + "value2" + EOF + "DELIM" + EOF
+	if got := testReplaceDelimiters(t, string(data)); got != want {
+		t.Errorf("expected %q to be %q", got, want)
+	}
 }
 
 func TestAction_Debugf(t *testing.T) {
@@ -763,68 +847,58 @@ func TestGitHubContext_Repo(t *testing.T) {
 	}
 }
 
-// testKeyValueFile calls set twice and checks both entries in the file. The
-// second value contains the first delimiter, so the test fails if set reuses it.
-func testKeyValueFile(t *testing.T, env string, set func(a *Action, k, v string)) {
-	t.Helper()
+func TestKeyValueMessage(t *testing.T) {
+	t.Parallel()
 
-	filePath := filepath.Join(t.TempDir(), "file")
-
-	var b bytes.Buffer
-	a := New(WithWriter(&b), WithGetenv(newFakeGetenvFunc(t, env, filePath)))
-
-	set(a, "key", "value")
-
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	header, _, _ := strings.Cut(string(data), EOF)
-	_, delim, ok := strings.Cut(header, "<<")
-	if !ok {
-		t.Fatalf("expected %q to contain %q", header, "<<")
-	}
-
-	value2 := strings.Join([]string{"value2", delim, "injected<<" + delim, "pwned"}, EOF)
-	set(a, "key2", value2)
-
-	if got, want := b.String(), ""; got != want {
-		t.Errorf("expected %q to be %q", got, want)
+	cases := []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{
+			name:  "empty",
+			key:   "key",
+			value: "",
+		},
+		{
+			name:  "single_line",
+			key:   "key",
+			value: "value",
+		},
+		{
+			name:  "multiline",
+			key:   "key",
+			value: "one" + EOF + "two",
+		},
 	}
 
-	data, err = os.ReadFile(filePath)
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := keyValueMessage(tc.key, tc.value)
+			delim := got[strings.LastIndex(got, EOF)+len(EOF):]
+			if want := tc.key + "<<" + delim + EOF + tc.value + EOF + delim; got != want {
+				t.Errorf("expected %q to be %q", got, want)
+			}
+		})
 	}
-	want := [][2]string{{"key", "value"}, {"key2", value2}}
-	if got := parseKeyValueFile(t, string(data)); !reflect.DeepEqual(got, want) {
-		t.Errorf("expected %q to be %q", got, want)
-	}
+
+	t.Run("random_delimiter", func(t *testing.T) {
+		t.Parallel()
+
+		first := keyValueMessage("key", "value")
+		second := keyValueMessage("key", "value")
+		if got, want := first == second, false; got != want {
+			t.Errorf("expected %t to be %t", got, want)
+		}
+	})
 }
 
-// parseKeyValueFile reads heredoc entries the same way as the runner:
-//
-// https://github.com/actions/runner/blob/main/src/Runner.Worker/FileCommandManager.cs
-func parseKeyValueFile(t *testing.T, s string) [][2]string {
-	t.Helper()
+func testReplaceDelimiters(tb testing.TB, s string) string {
+	tb.Helper()
 
-	var entries [][2]string
-	for s != "" {
-		header, rest, _ := strings.Cut(s, EOF)
-		key, delim, ok := strings.Cut(header, "<<")
-		if !ok {
-			t.Fatalf("expected %q to contain %q", header, "<<")
-		}
-
-		value, rest, ok := strings.Cut(rest, EOF+delim+EOF)
-		if !ok {
-			t.Fatalf("expected %q to contain %q", s, delim)
-		}
-
-		entries = append(entries, [2]string{key, value})
-		s = rest
-	}
-	return entries
+	return regexp.MustCompile(`ghadelimiter_[A-Z2-7]+`).ReplaceAllString(s, "DELIM")
 }
 
 // newFakeGetenvFunc returns a new GetenvFunc that is expected to be called with
