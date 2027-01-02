@@ -705,7 +705,7 @@ func (c *Action) Context() (*GitHubContext, error) {
 func keyValueMessage(k, v string) string {
 	delim := "ghadelimiter_" + rand.Text()
 
-	// It's unlikely the name or value contains the delimiter, but the TypeScript
+	// The name or value should never contain the delimiter, but the TypeScript
 	// toolkit checks for it too.
 	if strings.Contains(k, delim) {
 		panic(fmt.Errorf("name should not contain the delimiter %q", delim))

@@ -763,8 +763,8 @@ func TestGitHubContext_Repo(t *testing.T) {
 	}
 }
 
-// testKeyValueFile calls set twice and checks that it reads back both values.
-// The second value contains the first call's delimiter, so reusing it fails.
+// testKeyValueFile calls set twice and checks both entries in the file. The
+// second value contains the first delimiter, so the test fails if set reuses it.
 func testKeyValueFile(t *testing.T, env string, set func(a *Action, k, v string)) {
 	t.Helper()
 
