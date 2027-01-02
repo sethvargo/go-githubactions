@@ -20,6 +20,7 @@ package githubactions
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,10 +63,6 @@ const (
 	outputCmd = "output"
 	pathCmd   = "path"
 	stateCmd  = "state"
-
-	// https://docs.github.com/en/actions/using-workflows/workflow-commands-for-github-actions#multiline-strings
-	multiLineFileDelim = "_GitHubActionsFileCommandDelimeter_"
-	multilineFileCmd   = "%s<<" + multiLineFileDelim + EOF + "%s" + EOF + multiLineFileDelim // ${name}<<${delimiter}${os.EOL}${convertedVal}${os.EOL}${delimiter}
 
 	addMatcherCmd    = "add-matcher"
 	removeMatcherCmd = "remove-matcher"
@@ -222,7 +219,7 @@ func (c *Action) AddPath(p string) {
 func (c *Action) SaveState(k, v string) {
 	c.IssueFileCommand(&Command{
 		Name:    stateCmd,
-		Message: fmt.Sprintf(multilineFileCmd, k, v),
+		Message: keyValueMessage(k, v),
 	})
 }
 
@@ -294,7 +291,7 @@ func (c *Action) AddStepSummaryTemplate(tmpl string, data any) error {
 func (c *Action) SetEnv(k, v string) {
 	c.IssueFileCommand(&Command{
 		Name:    envCmd,
-		Message: fmt.Sprintf(multilineFileCmd, k, v),
+		Message: keyValueMessage(k, v),
 	})
 }
 
@@ -308,7 +305,7 @@ func (c *Action) SetEnv(k, v string) {
 func (c *Action) SetOutput(k, v string) {
 	c.IssueFileCommand(&Command{
 		Name:    outputCmd,
-		Message: fmt.Sprintf(multilineFileCmd, k, v),
+		Message: keyValueMessage(k, v),
 	})
 }
 
@@ -695,4 +692,27 @@ func (c *Action) Context() (*GitHubContext, error) {
 	}
 
 	return githubContext, merr
+}
+
+// keyValueMessage formats k and v as a multiline environment file entry. The
+// delimiter is random so that a value can't end the entry early.
+//
+// https://docs.github.com/en/actions/using-workflows/workflow-commands-for-github-actions#multiline-strings
+//
+// The TypeScript equivalent function:
+//
+// https://github.com/actions/toolkit/blob/ed3ea3b5/packages/core/src/file-command.ts#L27-L47
+func keyValueMessage(k, v string) string {
+	delim := "ghadelimiter_" + rand.Text()
+
+	// The name or value should never contain the delimiter, but the TypeScript
+	// toolkit checks for it too.
+	if strings.Contains(k, delim) {
+		panic(fmt.Errorf("name should not contain the delimiter %q", delim))
+	}
+	if strings.Contains(v, delim) {
+		panic(fmt.Errorf("value should not contain the delimiter %q", delim))
+	}
+
+	return k + "<<" + delim + EOF + v + EOF + delim
 }

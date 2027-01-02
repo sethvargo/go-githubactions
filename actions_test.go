@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -204,9 +205,9 @@ func TestAction_SaveState(t *testing.T) {
 		t.Errorf("unable to read temp env file: %s", err)
 	}
 
-	want := "key<<_GitHubActionsFileCommandDelimeter_" + EOF + "value" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	want += "key2<<_GitHubActionsFileCommandDelimeter_" + EOF + "value2" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	if got := string(data); got != want {
+	want := "key<<DELIM" + EOF + "value" + EOF + "DELIM" + EOF
+	want += "key2<<DELIM" + EOF + "value2" + EOF + "DELIM" + EOF
+	if got := testReplaceDelimiters(t, string(data)); got != want {
 		t.Errorf("expected %q to be %q", got, want)
 	}
 }
@@ -354,9 +355,9 @@ func TestAction_SetEnv(t *testing.T) {
 		t.Errorf("unable to read temp env file: %s", err)
 	}
 
-	want := "key<<_GitHubActionsFileCommandDelimeter_" + EOF + "value" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	want += "key2<<_GitHubActionsFileCommandDelimeter_" + EOF + "value2" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	if got := string(data); got != want {
+	want := "key<<DELIM" + EOF + "value" + EOF + "DELIM" + EOF
+	want += "key2<<DELIM" + EOF + "value2" + EOF + "DELIM" + EOF
+	if got := testReplaceDelimiters(t, string(data)); got != want {
 		t.Errorf("expected %q to be %q", got, want)
 	}
 }
@@ -388,9 +389,9 @@ func TestAction_SetOutput(t *testing.T) {
 		t.Errorf("unable to read temp env file: %s", err)
 	}
 
-	want := "key<<_GitHubActionsFileCommandDelimeter_" + EOF + "value" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	want += "key2<<_GitHubActionsFileCommandDelimeter_" + EOF + "value2" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	if got := string(data); got != want {
+	want := "key<<DELIM" + EOF + "value" + EOF + "DELIM" + EOF
+	want += "key2<<DELIM" + EOF + "value2" + EOF + "DELIM" + EOF
+	if got := testReplaceDelimiters(t, string(data)); got != want {
 		t.Errorf("expected %q to be %q", got, want)
 	}
 }
@@ -844,6 +845,60 @@ func TestGitHubContext_Repo(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestKeyValueMessage(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{
+			name:  "empty",
+			key:   "key",
+			value: "",
+		},
+		{
+			name:  "single_line",
+			key:   "key",
+			value: "value",
+		},
+		{
+			name:  "multiline",
+			key:   "key",
+			value: "one" + EOF + "two",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := keyValueMessage(tc.key, tc.value)
+			delim := got[strings.LastIndex(got, EOF)+len(EOF):]
+			if want := tc.key + "<<" + delim + EOF + tc.value + EOF + delim; got != want {
+				t.Errorf("expected %q to be %q", got, want)
+			}
+		})
+	}
+
+	t.Run("random_delimiter", func(t *testing.T) {
+		t.Parallel()
+
+		first := keyValueMessage("key", "value")
+		second := keyValueMessage("key", "value")
+		if got, want := first == second, false; got != want {
+			t.Errorf("expected %t to be %t", got, want)
+		}
+	})
+}
+
+func testReplaceDelimiters(tb testing.TB, s string) string {
+	tb.Helper()
+
+	return regexp.MustCompile(`ghadelimiter_[A-Z2-7]+`).ReplaceAllString(s, "DELIM")
 }
 
 // newFakeGetenvFunc returns a new GetenvFunc that is expected to be called with
