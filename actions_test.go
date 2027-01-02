@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -180,35 +181,7 @@ func TestAction_AddPath(t *testing.T) {
 func TestAction_SaveState(t *testing.T) {
 	t.Parallel()
 
-	var b bytes.Buffer
-	file, err := os.CreateTemp("", "")
-	if err != nil {
-		t.Fatalf("unable to create a temp env file: %s", err)
-	}
-	defer os.Remove(file.Name())
-
-	fakeGetenvFunc := newFakeGetenvFunc(t, "GITHUB_STATE", file.Name())
-
-	a := New(WithWriter(&b), WithGetenv(fakeGetenvFunc))
-	a.SaveState("key", "value")
-	a.SaveState("key2", "value2")
-
-	// expect an empty stdout buffer
-	if got, want := b.String(), ""; got != want {
-		t.Errorf("expected %q to be %q", got, want)
-	}
-
-	// expect the command to be written to the file.
-	data, err := io.ReadAll(file)
-	if err != nil {
-		t.Errorf("unable to read temp env file: %s", err)
-	}
-
-	want := "key<<_GitHubActionsFileCommandDelimeter_" + EOF + "value" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	want += "key2<<_GitHubActionsFileCommandDelimeter_" + EOF + "value2" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	if got := string(data); got != want {
-		t.Errorf("expected %q to be %q", got, want)
-	}
+	testKeyValueFile(t, "GITHUB_STATE", (*Action).SaveState)
 }
 
 func TestAction_GetInput(t *testing.T) {
@@ -330,69 +303,13 @@ func TestAction_AddStepSummaryTemplate(t *testing.T) {
 func TestAction_SetEnv(t *testing.T) {
 	t.Parallel()
 
-	// expectations for env file env commands
-	var b bytes.Buffer
-	file, err := os.CreateTemp("", "")
-	if err != nil {
-		t.Fatalf("unable to create a temp env file: %s", err)
-	}
-	defer os.Remove(file.Name())
-
-	fakeGetenvFunc := newFakeGetenvFunc(t, "GITHUB_ENV", file.Name())
-	a := New(WithWriter(&b), WithGetenv(fakeGetenvFunc))
-	a.SetEnv("key", "value")
-	a.SetEnv("key2", "value2")
-
-	// expect an empty stdout buffer
-	if got, want := b.String(), ""; got != want {
-		t.Errorf("expected %q to be %q", got, want)
-	}
-
-	// expect the command to be written to the file.
-	data, err := io.ReadAll(file)
-	if err != nil {
-		t.Errorf("unable to read temp env file: %s", err)
-	}
-
-	want := "key<<_GitHubActionsFileCommandDelimeter_" + EOF + "value" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	want += "key2<<_GitHubActionsFileCommandDelimeter_" + EOF + "value2" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	if got := string(data); got != want {
-		t.Errorf("expected %q to be %q", got, want)
-	}
+	testKeyValueFile(t, "GITHUB_ENV", (*Action).SetEnv)
 }
 
 func TestAction_SetOutput(t *testing.T) {
 	t.Parallel()
 
-	var b bytes.Buffer
-	file, err := os.CreateTemp("", "")
-	if err != nil {
-		t.Fatalf("unable to create a temp env file: %s", err)
-	}
-	defer os.Remove(file.Name())
-
-	fakeGetenvFunc := newFakeGetenvFunc(t, "GITHUB_OUTPUT", file.Name())
-
-	a := New(WithWriter(&b), WithGetenv(fakeGetenvFunc))
-	a.SetOutput("key", "value")
-	a.SetOutput("key2", "value2")
-
-	// expect an empty stdout buffer
-	if got, want := b.String(), ""; got != want {
-		t.Errorf("expected %q to be %q", got, want)
-	}
-
-	// expect the command to be written to the file.
-	data, err := io.ReadAll(file)
-	if err != nil {
-		t.Errorf("unable to read temp env file: %s", err)
-	}
-
-	want := "key<<_GitHubActionsFileCommandDelimeter_" + EOF + "value" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	want += "key2<<_GitHubActionsFileCommandDelimeter_" + EOF + "value2" + EOF + "_GitHubActionsFileCommandDelimeter_" + EOF
-	if got := string(data); got != want {
-		t.Errorf("expected %q to be %q", got, want)
-	}
+	testKeyValueFile(t, "GITHUB_OUTPUT", (*Action).SetOutput)
 }
 
 func TestAction_Debugf(t *testing.T) {
@@ -844,6 +761,70 @@ func TestGitHubContext_Repo(t *testing.T) {
 			}
 		})
 	}
+}
+
+// testKeyValueFile calls set twice and checks that it reads back both values.
+// The second value contains the first call's delimiter, so reusing it fails.
+func testKeyValueFile(t *testing.T, env string, set func(a *Action, k, v string)) {
+	t.Helper()
+
+	filePath := filepath.Join(t.TempDir(), "file")
+
+	var b bytes.Buffer
+	a := New(WithWriter(&b), WithGetenv(newFakeGetenvFunc(t, env, filePath)))
+
+	set(a, "key", "value")
+
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, _, _ := strings.Cut(string(data), EOF)
+	_, delim, ok := strings.Cut(header, "<<")
+	if !ok {
+		t.Fatalf("expected %q to contain %q", header, "<<")
+	}
+
+	value2 := strings.Join([]string{"value2", delim, "injected<<" + delim, "pwned"}, EOF)
+	set(a, "key2", value2)
+
+	if got, want := b.String(), ""; got != want {
+		t.Errorf("expected %q to be %q", got, want)
+	}
+
+	data, err = os.ReadFile(filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][2]string{{"key", "value"}, {"key2", value2}}
+	if got := parseKeyValueFile(t, string(data)); !reflect.DeepEqual(got, want) {
+		t.Errorf("expected %q to be %q", got, want)
+	}
+}
+
+// parseKeyValueFile reads heredoc entries the same way as the runner:
+//
+// https://github.com/actions/runner/blob/main/src/Runner.Worker/FileCommandManager.cs
+func parseKeyValueFile(t *testing.T, s string) [][2]string {
+	t.Helper()
+
+	var entries [][2]string
+	for s != "" {
+		header, rest, _ := strings.Cut(s, EOF)
+		key, delim, ok := strings.Cut(header, "<<")
+		if !ok {
+			t.Fatalf("expected %q to contain %q", header, "<<")
+		}
+
+		value, rest, ok := strings.Cut(rest, EOF+delim+EOF)
+		if !ok {
+			t.Fatalf("expected %q to contain %q", s, delim)
+		}
+
+		entries = append(entries, [2]string{key, value})
+		s = rest
+	}
+	return entries
 }
 
 // newFakeGetenvFunc returns a new GetenvFunc that is expected to be called with
